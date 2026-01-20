@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Leitor Profissional de XML NF-e</title>
+
+<style>
+:root {
+  --primary:#1f7aec;
+  --secondary:#0a7;
+  --bg:#f4f6f9;
+  --card:#ffffff;
+  --text:#333;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin:0;
+  font-family: "Segoe UI", Arial, sans-serif;
+  background:var(--bg);
+  color:var(--text);
+}
+
+header {
+  background:var(--primary);
+  color:#fff;
+  padding:20px;
+  text-align:center;
+}
+
+main {
+  max-width:1500px;
+  margin:auto;
+  padding:25px;
+}
+
+.drop-zone {
+  background:var(--card);
+  border:2px dashed #bbb;
+  border-radius:10px;
+  padding:40px;
+  text-align:center;
+  cursor:pointer;
+  transition:.3s;
+}
+
+.drop-zone.dragover {
+  border-color:var(--primary);
+  background:#eef4ff;
+}
+
+.box {
+  background:var(--card);
+  border-radius:10px;
+  padding:20px;
+  margin-top:25px;
+  box-shadow:0 4px 10px rgba(0,0,0,.05);
+}
+
+h2 { color:var(--primary); margin-top:0; }
+
+.grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:15px;
+}
+
+.kpi {
+  background:#f9fbff;
+  padding:15px;
+  border-radius:8px;
+  border-left:5px solid var(--secondary);
+}
+
+.kpi span {
+  display:block;
+  font-size:20px;
+  font-weight:bold;
+  color:var(--secondary);
+}
+
+table {
+  width:100%;
+  border-collapse:collapse;
+  margin-top:15px;
+}
+
+th,td {
+  padding:10px;
+  border-bottom:1px solid #ddd;
+  font-size:14px;
+}
+
+th { background:#f1f3f6; text-align:left; }
+
+.mono { font-family:monospace; font-size:13px; }
+
+footer {
+  text-align:center;
+  padding:15px;
+  font-size:13px;
+  color:#777;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>📊 Leitor de XML NF-e (FARDOS)</h1>
+  <p>Múltiplos XMLs • Totais consolidados • Logística e Chaves</p>
+</header>
+
+<main>
+
+<div class="drop-zone" id="dropZone">
+  <strong>Arraste e solte os XMLs aqui</strong><br>
+  ou clique para selecionar
+</div>
+
+<input type="file" id="xmlFile" accept=".xml" multiple hidden>
+
+<div id="resultado"></div>
+
+</main>
+
+<footer>
+  XML NF-e 4.00
+</footer>
+
+<script>
+const ns = "http://www.portalfiscal.inf.br/nfe";
+const dropZone = document.getElementById("dropZone");
+const fileInput = document.getElementById("xmlFile");
+const resultado = document.getElementById("resultado");
+
+let totalQtd = 0;
+let totalProd = 0;
+let totalICMS = 0;
+let totalNF = 0;
+let totalNotas = 0;
+let listaNotas = [];
+
+dropZone.onclick = () => fileInput.click();
+
+dropZone.ondragover = e => {
+  e.preventDefault();
+  dropZone.classList.add("dragover");
+};
+
+dropZone.ondragleave = () => dropZone.classList.remove("dragover");
+
+dropZone.ondrop = e => {
+  e.preventDefault();
+  dropZone.classList.remove("dragover");
+  reset();
+  processFiles(e.dataTransfer.files);
+};
+
+fileInput.onchange = e => {
+  reset();
+  processFiles(e.target.files);
+};
+
+function reset() {
+  resultado.innerHTML = "";
+  totalQtd = totalProd = totalICMS = totalNF = totalNotas = 0;
+  listaNotas = [];
+}
+
+function get(tag, parent) {
+  return parent?.getElementsByTagNameNS(ns, tag)[0]?.textContent || "";
+}
+
+function extractPlaca(texto) {
+  const match = texto.match(/[A-Z]{3}[0-9][A-Z0-9][0-9]{2}/);
+  return match ? match[0] : "Não informado";
+}
+
+function processFiles(files) {
+  totalNotas = files.length;
+
+  [...files].forEach(file => {
+    const reader = new FileReader();
+
+    reader.onload = e => {
+      const xml = new DOMParser().parseFromString(e.target.result,"text/xml");
+
+      const nNF = get("nNF", xml);
+      const vProd = parseFloat(get("vProd", xml)) || 0;
+      const vICMS = parseFloat(get("vICMS", xml)) || 0;
+      const vNF = parseFloat(get("vNF", xml)) || 0;
+
+      totalProd += vProd;
+      totalICMS += vICMS;
+      totalNF += vNF;
+
+      const chave =
+        get("chNFe", xml.getElementsByTagNameNS(ns,"protNFe")[0]) ||
+        get("Id", xml.getElementsByTagNameNS(ns,"infNFe")[0]).replace("NFe","");
+
+      const transp = xml.getElementsByTagNameNS(ns,"transporta")[0];
+      const motorista = get("xNome", transp);
+      const cpfMotorista = get("CPF", transp);
+
+      const dest = xml.getElementsByTagNameNS(ns,"dest")[0];
+      const munDest = get("xMun", dest);
+      const ufDest = get("UF", dest);
+
+      const infCpl = get("infCpl", xml);
+      const placa = extractPlaca(infCpl);
+
+      const itens = xml.getElementsByTagNameNS(ns,"det");
+      for (let item of itens) {
+        const prod = item.getElementsByTagNameNS(ns,"prod")[0];
+        totalQtd += parseFloat(get("qCom", prod)) || 0;
+      }
+
+      listaNotas.push({
+        nNF, chave, motorista, cpfMotorista, placa, ufDest, munDest
+      });
+
+      renderTotais();
+    };
+
+    reader.readAsText(file);
+  });
+}
+
+function renderTotais() {
+  document.getElementById("totais")?.remove();
+
+  const linhas = listaNotas.map(n => `
+    <tr>
+      <td>${n.nNF}</td>
+      <td class="mono">${n.chave}</td>
+      <td>${n.motorista}</td>
+      <td>${n.cpfMotorista}</td>
+      <td>${n.placa}</td>
+      <td>${n.munDest}</td>
+      <td>${n.ufDest}</td>
+    </tr>
+  `).join("");
+
+  resultado.insertAdjacentHTML("afterbegin", `
+  <div class="box" id="totais">
+    <h2>📊 Totais Gerais</h2>
+
+    <div class="grid">
+      <div class="kpi">Quantidade de Notas<span>${totalNotas}</span></div>
+      <div class="kpi">Qtd Total de Produtos<span>${totalQtd.toFixed(2)}</span></div>
+      <div class="kpi">Valor Produtos<span>R$ ${totalProd.toFixed(2)}</span></div>
+      <div class="kpi">ICMS Total<span>R$ ${totalICMS.toFixed(2)}</span></div>
+      <div class="kpi">Valor Total NF-e<span>R$ ${totalNF.toFixed(2)}</span></div>
+    </div>
+
+    <h2 style="margin-top:25px">🚚 Notas • Logística • Destinatário</h2>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Nº NF-e</th>
+          <th>Chave de Acesso</th>
+          <th>Motorista</th>
+          <th>CPF</th>
+          <th>Placa</th>
+          <th>Município Dest.</th>
+          <th>UF</th>
+        </tr>
+      </thead>
+      <tbody>${linhas}</tbody>
+    </table>
+  </div>
+  `);
+}
+</script>
+
+</body>
+</html>
